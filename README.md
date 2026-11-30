@@ -32,6 +32,19 @@ This repository contains the code of stats about BudgetControl application.
 - docker exec budgetcontrol-ms-stats bash -c "vendor/bin/phinx rollback -t 0 && vendor/bin/phinx migrate && vendor/bin/phinx seed:run" 
 - docker exec budgetcontrol-ms-stats vendor/bin/phpunit test
 
+### Month-end forecast regression tests
+
+With Composer dependencies installed and the PHP SQLite extension enabled:
+
+```bash
+vendor/bin/phpunit --no-configuration Test/MonthEndForecastTest.php
+```
+
+These tests use an in-memory database and do not require migrations or application data.
+The forecast adds outstanding planned cash movements for the current month to the
+current balance of included wallets, then subtracts outstanding revolving card
+installments due before the next month. Settled movements are already in the balance.
+
 ## Contributing
 
 Contributions are welcome! Please read our [Contribution Guidelines](CONTRIBUTING.md) for more information.

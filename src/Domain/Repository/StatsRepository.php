@@ -207,6 +207,10 @@ class StatsRepository
         $wallets = Wallet::where('workspace_id', $wsId)
             ->where('deleted_at', null)
             ->where('archived', false)
+            ->where('exclude_from_stats', false)
+            ->where('installement', true)
+            ->where('balance', '<', 0)
+            ->where('invoice_date', '<', $this->endDate->toDateString())
             ->whereIn('type', $walletTypes)
             ->get();
 

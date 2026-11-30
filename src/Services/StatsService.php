@@ -2,8 +2,6 @@
 
 namespace Budgetcontrol\Stats\Services;
 
-use Budgetcontrol\Stats\Domain\Repository\ExpensesRepository;
-use Budgetcontrol\Stats\Domain\Repository\IncomingRepository;
 use Budgetcontrol\Stats\Domain\Repository\PlannedEntryRepository;
 use Illuminate\Support\Carbon;
 use Budgetcontrol\Stats\Domain\Repository\StatsRepository;
@@ -29,18 +27,15 @@ class StatsService
     public function willArriveAtTheEndOfTheMonth(): StatsCalculator
     {
         try {
-            $expenses = $this->fetchRepositoryData(ExpensesRepository::class, 'statsExpenses');
-            $incoming = $this->fetchRepositoryData(IncomingRepository::class, 'statsIncoming');
             $plannedEntries = $this->fetchRepositoryData(PlannedEntryRepository::class, 'plannedOfPeriod');
             $creditCards = $this->fetchRepositoryData(StatsRepository::class, 'currentInstallmentValues');
             $walletsBalance = $this->fetchRepositoryData(StatsRepository::class, 'total');
 
             $installementValues = new TotalInstallementValue($creditCards);
 
+            // Settled income and expenses are already included in the current wallet balances.
             $dataValue = new DataValue();
-            $dataValue->sum((float) $expenses['total']);
             $dataValue->sum((float) $plannedEntries['total']);
-            $dataValue->sum((float) $incoming['total']);
             $dataValue->sum((float) $walletsBalance['total']);
 
             return StatsCalculator::create([$dataValue, $installementValues]);

@@ -151,8 +151,8 @@ class StatsController extends Controller {
 
     public function totalPlannedOfCurrentMonth(Request $request, Response $response, $arg) {
 
-        $startDate = Carbon::now()->firstOfMonth();
-        $endDate = Carbon::now()->lastOfMonth();
+        $startDate = Carbon::now()->startOfMonth();
+        $endDate = $startDate->copy()->addMonth();
 
         $service = new StatsService(
             $arg['wsid'],

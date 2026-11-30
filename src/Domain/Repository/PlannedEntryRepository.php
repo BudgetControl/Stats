@@ -107,17 +107,24 @@ class PlannedEntryRepository extends StatsRepository {
         $query = "
             SELECT COALESCE(SUM(e.amount), 0) AS total
             FROM entries AS e
+            JOIN wallets AS a ON a.id = e.account_id
             WHERE 
             e.exclude_from_stats = false
             AND e.deleted_at IS NULL
             AND e.confirmed = true
             AND e.planned = true
-            AND e.date_time >= '$startDate'
-            AND e.date_time < '$endDate'
-            AND e.workspace_id = $wsId;
+            AND e.type IN ('expenses', 'incoming', 'transfer')
+            AND e.date_time >= ?
+            AND e.date_time < ?
+            AND e.workspace_id = ?
+            AND a.workspace_id = e.workspace_id
+            AND a.exclude_from_stats = false
+            AND a.deleted_at IS NULL
+            AND a.archived = false
+            AND a.installement = false;
         ";
 
-        $result = DB::select($query);
+        $result = DB::select($query, [$startDate, $endDate, $wsId]);
 
         return [
             'total' => $result[0]->total
