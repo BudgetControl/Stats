@@ -3,31 +3,20 @@
 namespace Budgetcontrol\Stats\Test;
 
 use Budgetcontrol\Stats\Controller\StatsController;
-use Illuminate\Database\Capsule\Manager as DB;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Carbon;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\TestCase;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
 
 require_once __DIR__ . '/bootstrap.php';
 
-final class MonthEndForecastTest extends TestCase
+final class MonthEndForecastTest extends InMemoryDatabaseTestCase
 {
-    private DB $db;
-    private ?string $previousAppKey;
-
     protected function setUp(): void
     {
-        $this->previousAppKey = $_ENV['APP_KEY'] ?? null;
-        $_ENV['APP_KEY'] = 'month-end-forecast-test';
+        parent::setUp();
         Carbon::setTestNow(Carbon::parse('2026-11-30 12:00:00'));
-
-        $this->db = new DB();
-        $this->db->addConnection(['driver' => 'sqlite', 'database' => ':memory:']);
-        $this->db->setAsGlobal();
-        $this->db->bootEloquent();
 
         $schema = $this->db->schema();
         $schema->create('workspaces', function (Blueprint $table): void {
@@ -65,17 +54,6 @@ final class MonthEndForecastTest extends TestCase
             ['id' => 2, 'uuid' => 'other-workspace'],
         ]);
         $this->wallet(['id' => 1, 'balance' => 1000]);
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        if ($this->previousAppKey === null) {
-            unset($_ENV['APP_KEY']);
-        } else {
-            $_ENV['APP_KEY'] = $this->previousAppKey;
-        }
-        $this->db->getConnection()->disconnect();
     }
 
     public function testSettledMovementsAreNotCountedAgain(): void
