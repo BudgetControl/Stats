@@ -7,7 +7,6 @@ use Illuminate\Support\Carbon;
 use Webit\Wrapper\BcMath\BcMathNumber;
 use Budgetcontrol\Stats\Helpers\PercentCalculator;
 use Psr\Http\Message\ResponseInterface as Response;
-use Brick\Math\Internal\Calculator\BcMathCalculator;
 use Psr\Http\Message\ServerRequestInterface as Request;
 use Budgetcontrol\Stats\Domain\Repository\StatsRepository;
 use Budgetcontrol\Stats\Domain\Entity\TableChart\TableChart;
@@ -18,6 +17,7 @@ use Budgetcontrol\Stats\Domain\Repository\DebitRepository;
 use Budgetcontrol\Stats\Domain\Repository\PlannedEntryRepository;
 use Budgetcontrol\Stats\Domain\Repository\SavingRepository;
 use Budgetcontrol\Stats\Services\StatsService;
+use Budgetcontrol\Stats\Domain\ValueObjects\Stats\TotalInstallementValue;
 
 class StatsController extends Controller {
 
@@ -263,8 +263,8 @@ class StatsController extends Controller {
      */
     public function totalLoanInstallmentsOfCurrentMonth(Request $request, Response $response, $arg): Response {
 
-        $startDate = Carbon::now()->firstOfMonth();
-        $endDate = Carbon::now()->lastOfMonth();
+        $startDate = Carbon::now()->startOfMonth();
+        $endDate = $startDate->copy()->addMonth();
 
         $repository = new PlannedEntryRepository(
             $arg['wsid'],
@@ -273,18 +273,11 @@ class StatsController extends Controller {
         );
         $result = $repository->getPlanedMonthlyExpenses();
 
-        //get load on creditCards
-        $totalStats = new BcMathCalculator();
         $creditCards = $repository->loanOfCreditCards();
-        $total = $result['total'];
-        foreach($creditCards as $creditCard) {
-            $balance = $creditCard->balance > $creditCard->installement_value ? $creditCard->balance : $creditCard->installement_value;
-            $total = $totalStats->add($total, $balance);
-        }
-        
+        $total = (new BcMathNumber($result['total']))->sub((new TotalInstallementValue($creditCards))->value());
 
         return response([
-            "total" => (float) $total,
+            "total" => $total->toFloat(),
         ],200);
 
     }

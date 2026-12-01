@@ -60,7 +60,7 @@ final class TotalInstallementValue implements StatsInterface
         ];
 
         foreach ($wallets as $item) {
-            if (!$item instanceof \Budgetcontrol\Library\Model\Wallet && !in_array($item->type, $validWalletTpes)) {
+            if (!$item instanceof Wallet || !in_array($item->type, $validWalletTpes, true)) {
                 throw new InvalidArgumentException(
                     sprintf(
                         'Only wallet entries are allowed in TotalWallet. Entry type "%s" is not allowed.',
@@ -79,21 +79,18 @@ final class TotalInstallementValue implements StatsInterface
      */
     private function installmentValue(Wallet $wallet): float {
 
-        $balance = $wallet->balance * -1; // Assuming balance is negative for expenses
-
-        if($wallet->installement_value <= 0) {
-            throw new InvalidArgumentException(
-                sprintf(
-                    'Installement value must be positive. Current value: %f',
-                    $wallet->installement_value
-                )
-            );
+        $balance = max(0.0, -(float) $wallet->balance);
+        if ($balance === 0.0 || $wallet->type === EntityWallet::creditCard->value) {
+            return $balance;
         }
 
-        if($wallet->installement_value < $balance) {
-            return $wallet->installement_value;
+        $type = $wallet->installement_type ?? 'fixed';
+        $value = (float) $wallet->installement_value;
+        if (!in_array($type, ['fixed', 'percentage'], true) || !is_finite($value) || $value <= 0 || ($type === 'percentage' && $value > 100)) {
+            throw new InvalidArgumentException('Invalid revolving installment configuration');
         }
 
-        return $balance;
+        $amount = $type === 'percentage' ? $balance * $value / 100 : $value;
+        return round(min($balance, $amount), 2);
     }
 }

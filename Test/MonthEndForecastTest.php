@@ -41,6 +41,7 @@ final class MonthEndForecastTest extends TestCase
             $table->decimal('balance', 10, 2)->default(0);
             $table->boolean('installement')->default(false);
             $table->decimal('installement_value', 10, 2)->nullable();
+            $table->string('installement_type')->default('fixed');
             $table->date('invoice_date')->nullable();
             $table->boolean('exclude_from_stats')->default(false);
             $table->boolean('archived')->default(false);
@@ -192,6 +193,49 @@ final class MonthEndForecastTest extends TestCase
         ];
     }
 
+    #[DataProvider('percentageInstallments')]
+    public function testPercentageInstallmentsAreIncludedInTheForecast(float $balance, float $percentage, float $expected): void
+    {
+        $this->revolvingCard(['balance' => $balance, 'installement_type' => 'percentage', 'installement_value' => $percentage]);
+
+        self::assertSame($expected, $this->forecast());
+    }
+
+    public static function percentageInstallments(): array
+    {
+        return [
+            'ten percent' => [-500.0, 10.0, 950.0],
+            'fractional percentage rounded to cents' => [-123.45, 12.5, 984.57],
+            'half cent rounds up' => [-100.75, 10.0, 989.92],
+            'full debt' => [-500.0, 100.0, 500.0],
+        ];
+    }
+
+    public function testPercentageIsRecalculatedWhenTheDebtChanges(): void
+    {
+        $this->revolvingCard(['installement_type' => 'percentage', 'installement_value' => 10]);
+        self::assertSame(950.0, $this->forecast());
+
+        $this->db->table('wallets')->where('type', 'credit-card-revolving')->update(['balance' => -200]);
+        self::assertSame(980.0, $this->forecast());
+    }
+
+    public function testLoanInstallmentTotalAlsoUsesThePercentage(): void
+    {
+        $this->db->schema()->create('planned_entries', function (Blueprint $table): void {
+            $table->decimal('amount', 10, 2);
+            $table->string('type');
+            $table->string('planning');
+            $table->dateTime('end_date_time');
+            $table->integer('workspace_id');
+            $table->softDeletes();
+        });
+        $this->revolvingCard(['installement_type' => 'percentage', 'installement_value' => 10]);
+        $this->wallet(['type' => 'credit-card', 'balance' => -40, 'invoice_date' => '2026-11-30']);
+
+        self::assertSame(90.0, $this->forecast('totalLoanInstallmentsOfCurrentMonth'));
+    }
+
     #[DataProvider('excludedInstallments')]
     public function testDoesNotSubtractInactiveOrFutureInstallments(array $attributes): void
     {
@@ -244,10 +288,10 @@ final class MonthEndForecastTest extends TestCase
         ]);
     }
 
-    private function forecast(): float
+    private function forecast(string $method = 'totalPlannedOfCurrentMonth'): float
     {
         $request = (new ServerRequestFactory())->createServerRequest('GET', '/current-workspace/planned');
-        $response = (new StatsController())->totalPlannedOfCurrentMonth(
+        $response = (new StatsController())->$method(
             $request,
             new Response(),
             ['wsid' => 'current-workspace'],
