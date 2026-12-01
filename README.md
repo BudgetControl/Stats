@@ -44,6 +44,9 @@ These tests use an in-memory database and do not require migrations or applicati
 The forecast adds outstanding planned cash movements for the current month to the
 current balance of included wallets, then subtracts outstanding revolving card
 installments due before the next month. Settled movements are already in the balance.
+Revolving installments support `installement_type=fixed` (the default) and
+`installement_type=percentage`. For percentage installments, `installement_value`
+is applied to the current negative balance and rounded to cents on each calculation.
 
 ## Contributing
 

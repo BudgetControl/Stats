@@ -418,32 +418,13 @@ class StatsRepository
      */
     public function loanOfCreditCards()
     {
-        $wsId = $this->wsId;
-
-        $walletsType = [EntityWallet::creditCard->value, EntityWallet::creditCardRevolving->value];
-
-        $query = "
-            SELECT 
-                a.invoice_date,
-                a.installement_value,
-                a.balance
-            FROM 
-                wallets AS a
-            WHERE 
-                a.deleted_at IS NULL
-                AND a.exclude_from_stats = false
-                AND a.archived = false
-                AND ( 
-                    a.type = '".$walletsType[0]."'
-                    OR a.type = '".$walletsType[1]."' 
-                )
-                AND a.balance < 0
-                AND a.workspace_id = $wsId;
-        ";
-
-        $result = DB::select($query);
-
-        return $result;
+        return Wallet::where('workspace_id', $this->wsId)
+            ->where('exclude_from_stats', false)
+            ->where('archived', false)
+            ->where('balance', '<', 0)
+            ->where('invoice_date', '<', $this->endDate->toDateString())
+            ->whereIn('type', [EntityWallet::creditCard->value, EntityWallet::creditCardRevolving->value])
+            ->get();
     }
 
     /**
