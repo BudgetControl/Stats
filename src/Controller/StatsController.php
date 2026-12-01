@@ -17,9 +17,27 @@ use Budgetcontrol\Stats\Domain\Repository\DebitRepository;
 use Budgetcontrol\Stats\Domain\Repository\PlannedEntryRepository;
 use Budgetcontrol\Stats\Domain\Repository\SavingRepository;
 use Budgetcontrol\Stats\Services\StatsService;
+use Budgetcontrol\Stats\Services\WeeklyBalanceService;
 use Budgetcontrol\Stats\Domain\ValueObjects\Stats\TotalInstallementValue;
 
 class StatsController extends Controller {
+
+    public function weeklyBalances(Request $request, Response $response, $arg): Response
+    {
+        $body = $request->getParsedBody();
+        if (!is_array($body) || !isset($body['weeks']) || !is_array($body['weeks'])
+            || !is_string($body['timezone'] ?? 'UTC')
+            || (isset($body['wallet']) && (!is_string($body['wallet']) || strlen($body['wallet']) > 64))) {
+            return response(['message' => 'Invalid weekly balance request'], 400);
+        }
+        try {
+            return response((new WeeklyBalanceService())->summaries(
+                $arg['wsid'], $body['weeks'], $body['timezone'] ?? 'UTC', $body['wallet'] ?? null
+            ));
+        } catch (\InvalidArgumentException $exception) {
+            return response(['message' => $exception->getMessage()], 400);
+        }
+    }
 
     public function incomingOfCurrentMonth(Request $request, Response $response, $arg) {
         
