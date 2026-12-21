@@ -11,7 +11,7 @@ final class WeeklyBalanceRepository extends StatsRepository
 {
     public function includedWallets(?string $wallet): array
     {
-        $query = DB::table('wallets')->where('workspace_id', $this->wsId)
+        $query = DB::table('aggregated_balances')->where('workspace_id', $this->wsId)
             ->whereNull('deleted_at')->where('archived', false)
             ->where('exclude_from_stats', false)->where('installement', false);
 

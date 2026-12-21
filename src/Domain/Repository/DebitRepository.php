@@ -99,7 +99,7 @@ class DebitRepository extends StatsRepository{
         
         $query = "
             SELECT COALESCE(SUM(w.balance), 0) AS total
-            FROM wallets AS w
+            FROM aggregated_balances AS w
             WHERE w.type in ('".Wallet::creditCardRevolving->value."')
             AND w.exclude_from_stats = false
             AND w.installement = true

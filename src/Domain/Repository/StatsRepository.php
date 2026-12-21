@@ -86,7 +86,7 @@ class StatsRepository
 
         $query = "
             SELECT COALESCE(SUM(balance), 0) AS total_balance
-            FROM wallets
+            FROM aggregated_balances
             WHERE workspace_id = $wsId
             AND installement = false
             AND deleted_at is null
@@ -130,7 +130,7 @@ class StatsRepository
 
         $query = "
             SELECT COALESCE(SUM(balance), 0) AS total_balance
-            FROM wallets
+            FROM aggregated_balances
             WHERE workspace_id = $wsId AND deleted_at is null AND archived = false AND exclude_from_stats = false;
         ";
 
@@ -159,7 +159,7 @@ class StatsRepository
         COALESCE(SUM(CASE WHEN a.installement = false THEN a.balance END), 0) AS balance_without_installement,
         COALESCE(SUM(CASE WHEN e.planned = true THEN e.amount END), 0) AS planned_amount_total
         FROM 
-            wallets AS a
+            aggregated_balances AS a
         LEFT JOIN (
             SELECT 
                 account_id,

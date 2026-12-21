@@ -54,6 +54,8 @@ final class WeeklyBalanceTest extends InMemoryDatabaseTestCase
             $t->boolean('exclude_from_stats')->default(false);
             $t->softDeletes();
         });
+        // These forecast unit tests supply an already resolved current balance.
+        $this->db->getConnection()->statement('CREATE VIEW aggregated_balances AS SELECT * FROM wallets');
         $this->db->table('workspaces')->insert([
             ['id' => 1, 'uuid' => 'current-workspace'], ['id' => 2, 'uuid' => 'other-workspace'],
         ]);
