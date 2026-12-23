@@ -10,7 +10,21 @@ permissions:
 
 
 jobs:
+  run-tests:
+    runs-on: ubuntu-latest
+    name: run-tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: bcmath, mbstring, pdo_sqlite
+          coverage: none
+      - run: composer install --prefer-dist --no-interaction --no-progress
+      - run: vendor/bin/phpunit --no-configuration --do-not-cache-result --order-by=random --random-order-seed=20261201 Test/MonthEndForecastTest.php Test/WeeklyBalanceTest.php
+
   deploy_job:
+    needs: run-tests
     runs-on: ubuntu-latest
     environment: prod
     name: deploy
