@@ -52,6 +52,10 @@ is applied to the current negative balance and rounded to cents on each calculat
 
 Contributions are welcome! Please read our [Contribution Guidelines](CONTRIBUTING.md) for more information.
 
+## Expense reports
+
+The dashboard downloads monthly or annual PDFs through `GET /api/stats/reports/expenses` on Gateway. Pass `period` as `YYYY-MM` or `YYYY`, with optional `timezone` and `locale`. Set the same `API_SECRET` on Stats and Gateway to authorize this internal request. The report uses confirmed expenses and groups currencies separately.
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).

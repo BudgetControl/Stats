@@ -6,10 +6,40 @@ use DateTime;
 use Illuminate\Database\Capsule\Manager as DB;
 use Budgetcontrol\Stats\Domain\Model\Workspace;
 use Budgetcontrol\Stats\Domain\ValueObjects\Stats\ExpensesCategory;
+use Budgetcontrol\Stats\Domain\ValueObjects\ExpenseReportPeriod;
 use Symfony\Component\Translation\Exception\NotFoundResourceException;
 
 class ExpensesRepository extends StatsRepository
 {
+
+    /** Group settled expenses in one query, using bucket -1 for the comparison period. */
+    public function reportTotals(ExpenseReportPeriod $period): array
+    {
+        $start = $period->start->toDateTimeString();
+        $buckets = ['WHEN e.date_time < ? THEN -1'];
+        $bindings = [$start];
+        foreach ($period->bucketEnds as $index => $end) {
+            $buckets[] = "WHEN e.date_time < ? THEN $index";
+            $bindings[] = $end->toDateTimeString();
+        }
+        $case = 'CASE ' . implode(' ', $buckets) . ' END';
+
+        return DB::table('entries as e')
+            ->leftJoin('sub_categories as category', 'category.id', '=', 'e.category_id')
+            ->leftJoin('currencies as currency', 'currency.id', '=', 'e.currency_id')
+            ->where('e.workspace_id', $this->wsId)
+            ->where('e.type', 'expenses')->where('e.amount', '<', 0)
+            ->where('e.confirmed', true)->where('e.planned', false)
+            ->where('e.exclude_from_stats', false)->whereNull('e.deleted_at')
+            ->where('e.date_time', '>=', $period->previousStart->toDateTimeString())
+            ->where('e.date_time', '<', $period->end->toDateTimeString())
+            ->where(fn ($query) => $query->where('e.date_time', '<', $period->previousEnd->toDateTimeString())
+                ->orWhere('e.date_time', '>=', $start))
+            ->select('e.currency_id', 'currency.slug as currency', 'category.id as category_id', 'category.name as category')
+            ->selectRaw("$case AS bucket, SUM(-e.amount) AS total", $bindings)
+            ->groupBy('e.currency_id', 'currency.slug', 'category.id', 'category.name', 'bucket')
+            ->orderBy('e.currency_id')->get()->all();
+    }
 
     public function statsExpenses()
     {

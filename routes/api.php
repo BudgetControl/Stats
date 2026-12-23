@@ -11,6 +11,7 @@ $app->get('/{wsid}/wallets', \Budgetcontrol\Stats\Controller\StatsController::cl
 $app->get('/{wsid}/health', \Budgetcontrol\Stats\Controller\StatsController::class . ':health');
 $app->get('/{wsid}/planned', \Budgetcontrol\Stats\Controller\StatsController::class . ':totalPlannedOfCurrentMonth');
 $app->post('/{wsid}/weekly-balances', \Budgetcontrol\Stats\Controller\StatsController::class . ':weeklyBalances');
+$app->get('/{wsid}/reports/expenses', \Budgetcontrol\Stats\Controller\ExpenseReportController::class . ':download');
 
 $app->get('/{wsid}/average-expenses', \Budgetcontrol\Stats\Controller\StatsController::class . ':averageExpenses');
 $app->get('/{wsid}/average-incoming', \Budgetcontrol\Stats\Controller\StatsController::class . ':averageIncoming');
