@@ -8,7 +8,8 @@ use Budgetcontrol\Stats\Domain\ValueObjects\ExpenseReportPeriod;
 /**
  * Shapes the aggregate report rows into a per-currency structure ready for the PDF:
  * KPIs per type, 12-month series, period buckets, categories with previous-period
- * comparison, label shares and the category x month matrix.
+ * comparison, labels with previous-period comparison and the category x month matrix.
+ * Category names are localized by slug; currencies carry their ISO code and symbol.
  */
 final class ExpenseReportBuilder
 {
@@ -28,7 +29,7 @@ final class ExpenseReportBuilder
             $key = (int) ($row->category_id ?? 0);
             $currency['types'][$type]['categories'][$key] ??= [
                 'id' => $row->category_id !== null ? (int) $row->category_id : null,
-                'label' => $row->category ?? $copy['uncategorized'],
+                'label' => $this->categoryName($row, $locale, $copy['uncategorized']),
                 'amount' => 0.0,
                 'previous' => 0.0,
             ];
@@ -52,7 +53,7 @@ final class ExpenseReportBuilder
             $key = (int) ($row->category_id ?? 0);
             $currency['year'][$type][$bucket] += $total;
             $currency['matrix'][$type][$key] ??= [
-                'label' => $row->category ?? $copy['uncategorized'],
+                'label' => $this->categoryName($row, $locale, $copy['uncategorized']),
                 'months' => array_fill(0, 12, 0.0),
                 'total' => 0.0,
             ];
@@ -64,8 +65,10 @@ final class ExpenseReportBuilder
             $currency = &$this->currency($currencies, $row, $bucketCount);
             $type = $row->type;
             $id = (int) $row->label_id;
-            $currency['labels'][$type][$id] ??= ['label' => (string) $row->label, 'amount' => 0.0];
-            $currency['labels'][$type][$id]['amount'] += (float) $row->total;
+            $currency['labels'][$type][$id] ??= ['label' => (string) $row->label, 'amount' => 0.0, 'previous' => 0.0];
+            // Rows without a bucket (current period only) keep counting as the current period.
+            $key = (int) ($row->bucket ?? 0) === -1 ? 'previous' : 'amount';
+            $currency['labels'][$type][$id][$key] += (float) $row->total;
             unset($currency);
         }
 
@@ -84,6 +87,8 @@ final class ExpenseReportBuilder
 
                 $labelTotal = array_sum(array_column($currency['labels'][$type], 'amount'));
                 foreach ($currency['labels'][$type] as &$label) {
+                    $label['change'] = $this->percentChange($label['amount'], $label['previous']);
+                    // Share of the labelled amounts: an entry counts once per attached label.
                     $label['share'] = $labelTotal > 0 ? $label['amount'] / $labelTotal : 0.0;
                 }
                 unset($label);
@@ -125,8 +130,12 @@ final class ExpenseReportBuilder
                 $labels[$type] = [];
                 $matrix[$type] = [];
             }
+            $code = strtoupper(trim((string) ($row->currency ?? '')));
+            $code = $code !== '' ? $code : (string) $id;
+            $symbol = trim((string) ($row->currency_symbol ?? ''));
             $currencies[$id] = [
-                'currency' => strtoupper($row->currency ?? (string) $id),
+                'currency' => $code,
+                'symbol' => $symbol !== '' ? $symbol : $code,
                 'types' => $types,
                 'year' => $year,
                 'labels' => $labels,
@@ -134,6 +143,14 @@ final class ExpenseReportBuilder
             ];
         }
         return $currencies[$id];
+    }
+
+    private function categoryName(object $row, string $locale, string $uncategorized): string
+    {
+        if (($row->category_id ?? null) === null) {
+            return $uncategorized;
+        }
+        return ExpenseReportCategoryCopy::name($locale, $row->category_slug ?? null, $row->category ?? null, $uncategorized);
     }
 
     /** prev > 0 => (cur - prev) / prev * 100; prev = 0 => cur > 0 ? 100 : 0. */

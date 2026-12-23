@@ -35,9 +35,9 @@ class ExpensesRepository extends StatsRepository
             ->where('e.date_time', '<', $period->end->toDateTimeString())
             ->where(fn ($query) => $query->where('e.date_time', '<', $period->previousEnd->toDateTimeString())
                 ->orWhere('e.date_time', '>=', $start))
-            ->select('e.currency_id', 'currency.slug as currency', 'category.id as category_id', 'category.name as category')
+            ->select('e.currency_id', 'currency.label as currency', 'category.id as category_id', 'category.name as category')
             ->selectRaw("$case AS bucket, SUM(-e.amount) AS total", $bindings)
-            ->groupBy('e.currency_id', 'currency.slug', 'category.id', 'category.name', 'bucket')
+            ->groupBy('e.currency_id', 'currency.label', 'category.id', 'category.name', 'bucket')
             ->orderBy('e.currency_id')->get()->all();
     }
 

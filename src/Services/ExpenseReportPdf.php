@@ -23,6 +23,17 @@ final class ExpenseReportPdf
         'fr' => ['Dépenses mensuelles', 'Dépenses annuelles', 'Total des dépenses', 'Par rapport à la période précédente', 'Évolution des dépenses', 'Part des dépenses par catégorie', 'Autres', 'Sans catégorie', 'Aucune dépense sur cette période'],
     ];
 
+    /** Decimal and thousands separators per locale. */
+    private const NUMBER_FORMATS = [
+        'it' => [',', '.'],
+        'en' => ['.', ','],
+        'de' => [',', '.'],
+        'es' => [',', '.'],
+        'fr' => [',', ' '],
+    ];
+    /** Header date formats; English spells the month to avoid the day/month ambiguity. */
+    private const DATE_FORMATS = ['en' => 'j M Y', 'de' => 'd.m.Y'];
+
     private const MARGIN = 40.0;
     private const HEADER_HEIGHT = 96.0;
     private const BOTTOM_MARGIN = 40.0;
@@ -51,6 +62,7 @@ final class ExpenseReportPdf
     private float $y = 0.0;
     private string $title = '';
     private string $currency = '';
+    private string $symbol = '';
     private string $range = '';
     private string $locale = 'en';
     private array $copy = [];
@@ -83,9 +95,12 @@ final class ExpenseReportPdf
         $this->locale = $locale;
         $this->copy = ExpenseReportCopy::get($locale);
         $this->title = $period->monthly ? $this->copy['title_monthly'] : $this->copy['title_annual'];
-        $this->range = $period->start->format('d/m/Y') . ' - ' . $period->end->subSecond()->max($period->start)->format('d/m/Y');
+        $dateFormat = self::DATE_FORMATS[$locale] ?? 'd/m/Y';
+        $lastDay = $period->end->subSecond()->max($period->start);
+        $this->range = $period->start->locale($locale)->translatedFormat($dateFormat) . ' - ' . $lastDay->locale($locale)->translatedFormat($dateFormat);
         $this->page->add_info('Title', 'BudgetControl - ' . $this->title);
         $this->currency = '';
+        $this->symbol = '';
 
         if ($data === []) {
             $this->header();
@@ -98,6 +113,7 @@ final class ExpenseReportPdf
                 $this->page->new_page();
             }
             $this->currency = $currencyData['currency'];
+            $this->symbol = $currencyData['symbol'] ?? $currencyData['currency'];
             $this->header();
             $this->y = self::HEADER_HEIGHT + 24;
             $this->overview($period, $currencyData);
@@ -121,8 +137,8 @@ final class ExpenseReportPdf
             $typeData = $data['types'][$type];
             $rows[] = [
                 ['text' => $this->copy[$type], 'color' => self::TYPE_COLORS[$type], 'bold' => true],
-                $this->moneyCell($typeData['total'], $data['currency']),
-                $this->moneyCell($typeData['previous'], $data['currency']),
+                $this->moneyCell($typeData['total']),
+                $this->moneyCell($typeData['previous']),
                 $this->changeCell($typeData['change']),
             ];
         }
@@ -168,8 +184,8 @@ final class ExpenseReportPdf
             foreach ($typeData['categories'] as $category) {
                 $rows[] = [
                     ['text' => $category['label']],
-                    $this->moneyCell($category['amount'], $data['currency']),
-                    $this->moneyCell($category['previous'], $data['currency']),
+                    $this->moneyCell($category['amount']),
+                    $this->moneyCell($category['previous']),
                     $this->changeCell($category['change']),
                     ['text' => $this->number($category['share'] * 100, 1, $this->locale) . ' %', 'align' => 'right'],
                 ];
@@ -185,11 +201,12 @@ final class ExpenseReportPdf
 
         if ($typeData['total'] > 0) {
             $this->sectionTitle($this->copy['bars_title'], $color);
-            $this->categoryBars($typeData['categories'], $data['currency'], $color);
+            $this->categoryBars($typeData['categories'], $color);
         }
 
         $this->sectionTitle($this->copy['labels_title'], $color);
         $this->labelDonut($data['labels'][$type], $data['currency']);
+        $this->labelTable($data['labels'][$type]);
 
         if ($data['matrix'][$type] !== []) {
             $this->sectionTitle($this->copy['matrix_title'] . ' ' . $period->year, $color);
@@ -343,9 +360,19 @@ final class ExpenseReportPdf
         $this->page->text($x, $top - 0.24 * $size, $text, $font, $size, $color);
     }
 
-    private function moneyCell(float $value, string $currency): array
+    private function moneyCell(float $value): array
     {
-        return ['text' => $this->number($value, 2, $this->locale) . ' ' . $currency, 'align' => 'right'];
+        return ['text' => $this->money($value), 'align' => 'right'];
+    }
+
+    /** Amount with the currency symbol: "€1,234.56" in English, "1.234,56 €" elsewhere. */
+    private function money(float $value): string
+    {
+        $number = $this->number($value, 2, $this->locale);
+        if ($this->locale !== 'en') {
+            return $number . ' ' . $this->symbol;
+        }
+        return $this->symbol . (mb_strlen($this->symbol, 'UTF-8') > 1 ? ' ' : '') . $number;
     }
 
     /** Positive changes are green, negative red, zero gray (as requested). */
@@ -437,7 +464,7 @@ final class ExpenseReportPdf
     }
 
     /** Horizontal bars for the top categories, the tail grouped as "Other". */
-    private function categoryBars(array $categories, string $currency, array $color): void
+    private function categoryBars(array $categories, array $color): void
     {
         $rows = array_slice($categories, 0, 7);
         $remaining = array_slice($categories, 7);
@@ -459,15 +486,16 @@ final class ExpenseReportPdf
             $this->drawText(self::MARGIN, $y + 4, $label, $this->regular, 9, self::NAVY);
             $this->page->filled_rectangle($barX, $y + 7, $barWidth, 9, self::LIGHT);
             $this->page->filled_rectangle($barX, $y + 7, $barWidth * ($row['amount'] / $max), 9, $color);
-            $value = $this->number($row['amount'], 2, $this->locale) . ' ' . $currency;
-            $this->drawText($barX + $barWidth + 8, $y + 4, $value, $this->bold, 8.5, self::NAVY);
+            $this->drawText($barX + $barWidth + 8, $y + 4, $this->money($row['amount']), $this->bold, 8.5, self::NAVY);
         }
         $this->y += count($rows) * $rowHeight + 6;
     }
 
-    /** Donut of label shares with legend, amounts and percentages. */
+    /** Donut of the current-period label shares with legend, amounts and percentages. */
     private function labelDonut(array $labels, string $currency): void
     {
+        // Labels used only in the previous period belong to the table, not to the donut.
+        $labels = array_values(array_filter($labels, static fn (array $label): bool => $label['amount'] > 0));
         $total = array_sum(array_column($labels, 'amount'));
         if ($labels === [] || $total <= 0) {
             $this->ensureSpace(26);
@@ -510,11 +538,36 @@ final class ExpenseReportPdf
             $this->drawText($lx + 14, $ly - 0.5, $label, $this->regular, 9, self::NAVY);
             $shareText = $this->number($row['amount'] / $total * 100, 1, $this->locale) . ' %';
             $this->drawText($right - $this->page->get_text_width($shareText, $this->bold, 9), $ly - 0.5, $shareText, $this->bold, 9, self::NAVY);
-            $amountText = $this->number($row['amount'], 2, $this->locale) . ' ' . $currency;
+            $amountText = $this->money($row['amount']);
             $this->drawText($right - $this->page->get_text_width($amountText, $this->regular, 8), $ly + 10, $amountText, $this->regular, 8, self::MUTED);
             $ly += 22;
         }
         $this->y += $blockHeight;
+    }
+
+    /** Label statistics like the category table: period, previous period, change and share. */
+    private function labelTable(array $labels): void
+    {
+        if ($labels === []) {
+            return;
+        }
+        $rows = [];
+        foreach ($labels as $label) {
+            $rows[] = [
+                ['text' => $label['label']],
+                $this->moneyCell($label['amount']),
+                $this->moneyCell($label['previous'] ?? 0.0),
+                $this->changeCell($label['change'] ?? 0.0),
+                ['text' => $this->number(($label['share'] ?? 0.0) * 100, 1, $this->locale) . ' %', 'align' => 'right'],
+            ];
+        }
+        $this->table(
+            [$this->copy['col_label'], $this->copy['col_period'], $this->copy['col_previous'], $this->copy['col_change'], $this->copy['col_share']],
+            $rows,
+            [155, 105, 105, 80, 70],
+            18,
+            9
+        );
     }
 
     private function wedge(float $cx, float $cy, float $radius, float $start, float $end, array $color): void
@@ -561,7 +614,7 @@ final class ExpenseReportPdf
      */
     private function matrixNumber(float $value): string
     {
-        $decimal = $this->locale === 'en' ? '.' : ',';
+        $decimal = (self::NUMBER_FORMATS[$this->locale] ?? self::NUMBER_FORMATS['en'])[0];
         if ($value >= 999500) {
             $scaled = $value / 1000000;
             $text = $scaled >= 1000
@@ -584,9 +637,8 @@ final class ExpenseReportPdf
 
     private function number(float $value, int $decimals, string $locale): string
     {
-        return $locale === 'en'
-            ? number_format($value, $decimals, '.', ',')
-            : number_format($value, $decimals, ',', ' ');
+        [$decimal, $thousands] = self::NUMBER_FORMATS[$locale] ?? self::NUMBER_FORMATS['en'];
+        return number_format($value, $decimals, $decimal, $thousands);
     }
 
     // ---------------------------------------------------------------- legacy expenses-only report

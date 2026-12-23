@@ -28,6 +28,8 @@ final class ExpenseReportController
         if (!is_string($periodValue) || !is_string($timezone) || !is_string($locale)) {
             return response(['message' => 'Invalid report parameters'], 400);
         }
+        // Accept regional tags such as "it-IT" or "de_DE": the report copy is keyed by language.
+        $locale = strtolower((string) preg_split('/[-_]/', trim($locale))[0]);
         try {
             $period = new ExpenseReportPeriod($periodValue, $timezone);
         } catch (InvalidArgumentException $exception) {

@@ -32,10 +32,13 @@ final class ExpenseReportTest extends InMemoryDatabaseTestCase
         $schema->create('currencies', function (Blueprint $table): void {
             $table->increments('id');
             $table->string('slug');
+            $table->string('label');
+            $table->string('icon');
         });
         $schema->create('sub_categories', function (Blueprint $table): void {
             $table->increments('id');
             $table->string('name');
+            $table->string('slug')->nullable();
         });
         $schema->create('labels', function (Blueprint $table): void {
             $table->increments('id');
@@ -63,11 +66,15 @@ final class ExpenseReportTest extends InMemoryDatabaseTestCase
             $table->softDeletes();
         });
         $this->db->table('workspaces')->insert(['id' => 1, 'uuid' => 'report-workspace']);
-        $this->db->table('currencies')->insert([['id' => 1, 'slug' => 'eur'], ['id' => 2, 'slug' => 'usd']]);
+        // Same shape as the seeded data: the slug is a snake_case name, the label the ISO code.
+        $this->db->table('currencies')->insert([
+            ['id' => 1, 'slug' => 'euro', 'label' => 'EUR', 'icon' => '€'],
+            ['id' => 2, 'slug' => 'united_states_dollar', 'label' => 'USD', 'icon' => '$'],
+        ]);
         $this->db->table('sub_categories')->insert([
-            ['id' => 1, 'name' => 'Groceries'],
-            ['id' => 2, 'name' => 'Transport'],
-            ['id' => 3, 'name' => 'Salary'],
+            ['id' => 1, 'name' => 'Groceries', 'slug' => 'groceries'],
+            ['id' => 2, 'name' => 'bars-&-clubs', 'slug' => 'bars_clubs'], // no translation: name fallback
+            ['id' => 3, 'name' => 'Salary', 'slug' => 'salary'],
         ]);
         $this->db->table('labels')->insert([['id' => 1, 'name' => 'Home'], ['id' => 2, 'name' => 'Work']]);
     }
@@ -95,8 +102,8 @@ final class ExpenseReportTest extends InMemoryDatabaseTestCase
                 $totals[$row->currency][(int) $row->bucket] = [(float) $row->total, $row->category];
             }
             self::assertEquals([
-                'eur' => [-1 => [20.0, 'Groceries'], 0 => [40.0, 'Groceries'], 1 => [10.0, 'Groceries']],
-                'usd' => [3 => [25.0, null]],
+                'EUR' => [-1 => [20.0, 'Groceries'], 0 => [40.0, 'Groceries'], 1 => [10.0, 'Groceries']],
+                'USD' => [3 => [25.0, null]],
             ], $totals);
         });
     }
@@ -160,7 +167,8 @@ final class ExpenseReportTest extends InMemoryDatabaseTestCase
             $totals = [];
             $categories = [];
             foreach ($this->reportRepository($period)->periodTotals($period) as $row) {
-                self::assertSame('eur', $row->currency);
+                self::assertSame('EUR', $row->currency);
+                self::assertSame('€', $row->currency_symbol);
                 $totals[$row->type][(int) $row->bucket] = ($totals[$row->type][(int) $row->bucket] ?? 0) + (float) $row->total;
                 $categories[$row->type] = $row->category;
             }
@@ -204,7 +212,7 @@ final class ExpenseReportTest extends InMemoryDatabaseTestCase
         });
     }
 
-    public function testLabelTotalsGroupTheCurrentPeriodByTypeAndLabel(): void
+    public function testLabelTotalsGroupCurrentAndPreviousPeriodByTypeAndLabel(): void
     {
         CarbonImmutable::withTestNow('2026-03-16T11:00:00Z', function (): void {
             $period = new ExpenseReportPeriod('2026-03', 'UTC');
@@ -216,15 +224,98 @@ final class ExpenseReportTest extends InMemoryDatabaseTestCase
             $incoming = $this->entry('2026-03-07 10:00:00', ['type' => 'incoming', 'amount' => 50]);
             $this->attach($incoming, 2);
             $previous = $this->entry('2026-02-10 10:00:00', ['amount' => -20]);
-            $this->attach($previous, 1); // previous period is not part of the label chart
+            $this->attach($previous, 1); // comparable previous period (bucket -1)
+            $gap = $this->entry('2026-02-20 10:00:00', ['amount' => -99]);
+            $this->attach($gap, 1); // after the previous cutoff, ignored
             $this->entry('2026-03-08 10:00:00', ['amount' => -5]); // no labels
 
+            $repository = $this->reportRepository($period);
             $totals = [];
-            foreach ($this->reportRepository($period)->labelTotals($period) as $row) {
-                $totals[$row->type][$row->label] = (float) $row->total;
+            foreach ($repository->labelTotals($period) as $row) {
+                self::assertSame('EUR', $row->currency);
+                $totals[$row->type][$row->label][(int) $row->bucket] = (float) $row->total;
             }
-            self::assertSame(['expenses' => ['Home' => 40.0, 'Work' => 30.0], 'incoming' => ['Work' => 50.0]], $totals);
+            ksort($totals['expenses']['Home']);
+            self::assertSame([
+                'expenses' => ['Home' => [-1 => 20.0, 0 => 40.0], 'Work' => [0 => 30.0]],
+                'incoming' => ['Work' => [0 => 50.0]],
+            ], $totals);
+
+            $data = (new ExpenseReportBuilder())->build($period, $repository->periodTotals($period), $repository->yearTotals($period), $repository->labelTotals($period), 'it');
+            $labels = $data[0]['labels']['expenses'];
+            self::assertSame(['Home', 'Work'], array_column($labels, 'label'));
+            self::assertSame([40.0, 30.0], array_column($labels, 'amount'));
+            self::assertSame([20.0, 0.0], array_column($labels, 'previous'));
+            self::assertSame([100.0, 100.0], array_column($labels, 'change'));
+            self::assertEqualsWithDelta(4 / 7, $labels[0]['share'], 1e-9);
         });
+    }
+
+    public function testCurrencyUsesIsoCodeAndSymbolAndCategoriesFollowTheLocale(): void
+    {
+        $period = new ExpenseReportPeriod('2024', 'UTC');
+        $this->entry('2024-02-10 10:00:00', ['amount' => -40, 'category_id' => 1]);
+        $this->entry('2024-02-11 10:00:00', ['amount' => -30, 'category_id' => 2]);
+        $this->entry('2024-02-12 10:00:00', ['amount' => -20, 'category_id' => null]);
+        $this->entry('2024-02-13 10:00:00', ['amount' => -10, 'currency_id' => 2, 'category_id' => 1]);
+        $repository = $this->reportRepository($period);
+        $build = fn (string $locale): array => (new ExpenseReportBuilder())->build(
+            $period,
+            $repository->periodTotals($period),
+            $repository->yearTotals($period),
+            $repository->labelTotals($period),
+            $locale
+        );
+
+        $italian = $build('it');
+        // Never the currency slug ("EURO", "UNITED_STATES_DOLLAR").
+        self::assertSame(['EUR', 'USD'], array_column($italian, 'currency'));
+        self::assertSame(['€', '$'], array_column($italian, 'symbol'));
+        self::assertSame(['Spesa', 'Bars & clubs', 'Senza categoria'], array_column($italian[0]['types']['expenses']['categories'], 'label'));
+        self::assertSame(['Spesa', 'Bars & clubs', 'Senza categoria'], array_column($italian[0]['matrix']['expenses'], 'label'));
+        self::assertSame('Lebensmittel', $build('de')[0]['types']['expenses']['categories'][0]['label']);
+        self::assertSame('Groceries', $build('xx')[0]['types']['expenses']['categories'][0]['label']);
+
+        $money = new ReflectionMethod(ExpenseReportPdf::class, 'money');
+        $format = function (string $locale, string $symbol) use ($money): string {
+            $pdf = new ExpenseReportPdf();
+            (new ReflectionProperty(ExpenseReportPdf::class, 'locale'))->setValue($pdf, $locale);
+            (new ReflectionProperty(ExpenseReportPdf::class, 'symbol'))->setValue($pdf, $symbol);
+            return $money->invoke($pdf, 1234.5);
+        };
+        self::assertSame('1.234,50 €', $format('it', '€'));
+        self::assertSame('1.234,50 €', $format('de', '€'));
+        self::assertSame('1.234,50 €', $format('es', '€'));
+        self::assertSame('1 234,50 €', $format('fr', '€'));
+        self::assertSame('€1,234.50', $format('en', '€'));
+        self::assertSame('CHF 1,234.50', $format('en', 'CHF'));
+    }
+
+    public function testDownloadAcceptsRegionalLocales(): void
+    {
+        $this->entry('2024-02-10 10:00:00', ['amount' => -40]);
+        $secret = $_ENV['API_SECRET'] ?? null;
+        try {
+            $_ENV['API_SECRET'] = 'test-secret';
+            foreach (['it-IT' => 'Report annuale', 'de_DE' => 'Jahresbericht', 'EN' => 'Annual report', 'zz' => 'Annual report'] as $locale => $title) {
+                $request = (new ServerRequestFactory())->createServerRequest('GET', '/report-workspace/reports/expenses')
+                    ->withQueryParams(['period' => '2024', 'locale' => $locale])
+                    ->withHeader('X-API-SECRET', 'test-secret');
+                $result = (new ExpenseReportController())->download($request, new Response(), ['wsid' => 'report-workspace']);
+                self::assertSame(200, $result->getStatusCode(), (string) $locale);
+                // The document title is stored as UTF-16BE in the PDF info dictionary.
+                self::assertTrue(
+                    str_contains((string) $result->getBody(), mb_convert_encoding("BudgetControl - $title", 'UTF-16BE', 'UTF-8')),
+                    "locale $locale should render \"$title\""
+                );
+            }
+        } finally {
+            if ($secret === null) {
+                unset($_ENV['API_SECRET']);
+            } else {
+                $_ENV['API_SECRET'] = $secret;
+            }
+        }
     }
 
     public function testBuilderComputesComparisonsSharesAndMatrix(): void
@@ -358,7 +449,11 @@ final class ExpenseReportTest extends InMemoryDatabaseTestCase
         self::assertSame('9,9', $format(9.94, 'it'));
         self::assertSame('10', $format(9.95, 'it'));
         self::assertSame('123', $format(123.4, 'it'));
-        self::assertSame('9 999', $format(9999.4, 'it'));
+        self::assertSame('9.999', $format(9999.4, 'it'));
+        self::assertSame('9.999', $format(9999.4, 'de'));
+        self::assertSame('9.999', $format(9999.4, 'es'));
+        self::assertSame('9 999', $format(9999.4, 'fr'));
+        self::assertSame('12,3k', $format(12345, 'fr'));
         self::assertSame('10,0k', $format(10000, 'it'));
         self::assertSame('12,3k', $format(12345, 'it'));
         self::assertSame('100k', $format(99995, 'it'));
@@ -374,7 +469,7 @@ final class ExpenseReportTest extends InMemoryDatabaseTestCase
         // matrix's 3pt padding) in both fonts, so fitText never has to truncate digits.
         $values = [0.05, 0.4, 9.94, 9.95, 123.4, 9999.4, 9999.5, 10000, 12345, 99995, 999499, 999500, 1234567, 99995000, 999499999, 1234567890];
         foreach ($values as $value) {
-            foreach (['it', 'en'] as $loc) {
+            foreach (['it', 'en', 'de', 'es', 'fr'] as $loc) {
                 $text = $format($value, $loc);
                 self::assertStringNotContainsString('…', $text);
                 self::assertLessThanOrEqual(29.0, $page->get_text_width($text, $regular, 7.5), "$loc $value -> $text");
