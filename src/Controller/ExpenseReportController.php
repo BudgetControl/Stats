@@ -2,8 +2,9 @@
 
 namespace Budgetcontrol\Stats\Controller;
 
-use Budgetcontrol\Stats\Domain\Repository\ExpensesRepository;
+use Budgetcontrol\Stats\Domain\Repository\ExpenseReportRepository;
 use Budgetcontrol\Stats\Domain\ValueObjects\ExpenseReportPeriod;
+use Budgetcontrol\Stats\Services\ExpenseReportBuilder;
 use Budgetcontrol\Stats\Services\ExpenseReportPdf;
 use Carbon\Carbon;
 use InvalidArgumentException;
@@ -33,15 +34,23 @@ final class ExpenseReportController
             return response(['message' => $exception->getMessage()], 400);
         }
         try {
-            $repository = new ExpensesRepository($args['wsid'], Carbon::instance($period->start), Carbon::instance($period->end));
+            $repository = new ExpenseReportRepository($args['wsid'], Carbon::instance($period->start), Carbon::instance($period->end));
         } catch (NotFoundResourceException $exception) {
             return response(['message' => 'Workspace not found'], 404);
         }
-        $pdf = (new ExpenseReportPdf())->render($period, $repository->reportTotals($period), $locale);
+        // Three aggregate queries feed the whole report (period + previous, year, labels).
+        $data = (new ExpenseReportBuilder())->build(
+            $period,
+            $repository->periodTotals($period),
+            $repository->yearTotals($period),
+            $repository->labelTotals($period),
+            $locale
+        );
+        $pdf = (new ExpenseReportPdf())->render($period, [], $locale, $data);
         $response->getBody()->write($pdf);
         return $response
             ->withHeader('Content-Type', 'application/pdf')
-            ->withHeader('Content-Disposition', 'attachment; filename="budgetcontrol-expenses-' . $period->period . '.pdf"')
+            ->withHeader('Content-Disposition', 'attachment; filename="budgetcontrol-report-' . $period->period . '.pdf"')
             ->withHeader('Cache-Control', 'private, no-store');
     }
 }

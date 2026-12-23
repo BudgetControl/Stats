@@ -15,6 +15,13 @@ final class ExpenseReportPeriod
     public readonly CarbonImmutable $previousEnd;
     /** @var list<CarbonImmutable> */
     public readonly array $bucketEnds;
+    /** Current cutoff in civil UTC, shared by the period and the year chart. */
+    public readonly CarbonImmutable $now;
+    public readonly int $year;
+    public readonly CarbonImmutable $yearStart;
+    public readonly CarbonImmutable $yearEnd;
+    /** @var list<CarbonImmutable> Twelve month ends of the selected year, clamped to the cutoff. */
+    public readonly array $yearBucketEnds;
 
     public function __construct(public readonly string $period, string $timezone)
     {
@@ -27,6 +34,7 @@ final class ExpenseReportPeriod
         $this->monthly = strlen($period) === 7;
         // Entries store civil dates without an offset. Only the current cutoff needs the device timezone.
         $now = CarbonImmutable::parse(CarbonImmutable::now($timezone)->toDateTimeString(), 'UTC');
+        $this->now = $now;
         $this->start = CarbonImmutable::parse($period . ($this->monthly ? '-01' : '-01-01'), 'UTC');
         if ($this->start->gt($now)) {
             throw new InvalidArgumentException('The report period has not started');
@@ -45,6 +53,17 @@ final class ExpenseReportPeriod
             $bucketEnds[] = $next->min($this->end);
         }
         $this->bucketEnds = $bucketEnds;
+
+        // The combined annual chart always covers the whole selected year (the year of the month
+        // for monthly reports); months after the cutoff stay empty because the range is clamped.
+        $this->year = (int) substr($period, 0, 4);
+        $this->yearStart = CarbonImmutable::parse($this->year . '-01-01', 'UTC');
+        $this->yearEnd = $this->yearStart->addYear()->min($now);
+        $yearBucketEnds = [];
+        for ($month = 1; $month <= 12; $month++) {
+            $yearBucketEnds[] = $this->yearStart->addMonths($month)->min($this->yearEnd);
+        }
+        $this->yearBucketEnds = $yearBucketEnds;
     }
 
     public function labels(string $locale): array
@@ -57,6 +76,17 @@ final class ExpenseReportPeriod
                 ? ($start->day === $lastDay ? (string) $lastDay : "$start->day-$lastDay")
                 : $start->locale($locale)->isoFormat('MMM');
             $start = $end;
+        }
+        return $labels;
+    }
+
+    /** Short localized month labels (January to December) of the selected year. */
+    public function monthLabels(string $locale): array
+    {
+        $locale = in_array($locale, ['it', 'en', 'de', 'es', 'fr'], true) ? $locale : 'en';
+        $labels = [];
+        for ($month = 0; $month < 12; $month++) {
+            $labels[] = $this->yearStart->addMonths($month)->locale($locale)->isoFormat('MMM');
         }
         return $labels;
     }
